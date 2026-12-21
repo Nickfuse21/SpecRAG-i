@@ -1,8 +1,11 @@
 # Setup and run — the single source of truth
 
-Windows, PowerShell, from inside the `rag3gpp` folder. README.md and CLAUDE.md
-both point here rather than repeating these commands, because three copies of
-the same instructions is three things to keep in sync and they will drift.
+Windows, PowerShell, from inside the repository folder. README.md points here
+rather than repeating these commands, because two copies of the same
+instructions are two things to keep in sync and they will drift.
+
+> **No GPU, or just want to see it?** Skip to [Demo mode](#demo-mode): the web
+> UI and API run on recorded sample questions with no models, index or key.
 
 ## 1. Virtual environment
 
@@ -11,13 +14,9 @@ python -m venv venv
 .\venv\Scripts\Activate.ps1
 ```
 
-> **On the original dev machine the venv is one level UP**, at
-> `RAG project\venv`, not inside `rag3gpp\`. That is a historical accident, and
-> it is why `python -m src.ingest.download` fails with
-> `No module named 'src'` if you run it from the parent folder: the venv is
-> there but the package is here. Either activate `..\venv\Scripts\Activate.ps1`
-> and `cd` into `rag3gpp`, or create a fresh venv here as above. Every command
-> in this file assumes the working directory is `rag3gpp\`.
+> Every command in this file assumes the working directory is the repository
+> root. Running `python -m src...` from anywhere else fails with
+> `No module named 'src'`.
 
 If PowerShell blocks the activate script:
 
@@ -41,9 +40,9 @@ Verify:
 python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
 
-You must see `True` and your GPU name. If it says `False`, stop and tell me the output — don't continue, the whole pipeline assumes GPU.
+You should see `True` and your GPU name. If it says `False`, fix the CUDA install before building the index: embedding the corpus on CPU takes hours. Serving queries on CPU works (set `SPECRAG_DEVICE=cpu` or let it auto-detect), it is just slower per query.
 
-> CUDA 12.1 wheels work on most current NVIDIA drivers. If it fails, run `nvidia-smi`, check the CUDA version in the top-right, and tell me what it says.
+> CUDA 12.x wheels work on most current NVIDIA drivers. If it fails, run `nvidia-smi` and match the CUDA version in the top-right to the wheel index URL.
 
 ## 3. Everything else
 
@@ -113,9 +112,31 @@ python -m src.verification.groundedness --query "..."
 
 python -m src.demo                            # all four controls, one per question
 
-uvicorn src.api.main:app --port 8000
-streamlit run src/ui/app.py
+uvicorn src.api.main:app --port 8000          # web UI at http://localhost:8000
+streamlit run src/ui/app.py                    # older Streamlit front end
+python -m src.mcp_server                       # MCP server for editors and agents
 ```
+
+## Demo mode
+
+```bash
+pip install -r requirements.txt   # or: uv pip install -r pyproject.toml
+SPECRAG_DEMO=1 uvicorn src.api.main:app --port 8000
+```
+
+Serves four recorded questions, one stopping at each control, through the
+real validation and verification code. Responses are labelled as demo data.
+
+## Tests
+
+```bash
+uv pip install -r pyproject.toml --extra dev --extra mcp
+ruff check src tests eval
+python -m pytest
+```
+
+The suite needs no GPU, index or API key: model components are replaced by
+fakes and the API is exercised in demo mode. CI runs it on Python 3.11 and 3.12.
 
 ## Evaluation
 
@@ -131,7 +152,7 @@ Re-run `eval.calibrate` after any change to the retriever, the reranker, or the
 
 ## If something breaks
 
-Paste me the full traceback. Common ones:
+Read the full traceback first. Common ones:
 
 | Symptom | Likely cause |
 |---|---|

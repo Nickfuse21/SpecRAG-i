@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SpecRAG · grounded answers from 3GPP specifications</title>
+  <meta name="description" content="Ask a question about 5G NR, 5GC or security specifications and get an answer that cites the clause and version, or an honest refusal.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2316181d'/%3E%3Cpath d='M9 21V11h6a4 4 0 0 1 0 8h-6M17 19l6 4' stroke='%23f6f4ef' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">Spec<span>RAG</span></a>
+    <p class="corpus" id="corpus">3GPP Release 18 · loading index…</p>
+    <nav class="toplinks">
+      <span class="demo-pill" id="demoPill" hidden>Demo data</span>
+      <a href="/docs">API</a>
+      <button class="ghost" id="themeBtn" type="button" aria-label="Switch colour theme">Theme</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="ask" aria-label="Ask a question">
+      <h1>Answers from the standard,<br><em>or an honest refusal.</em></h1>
+      <p class="lede">Every claim cites a clause and version. Questions the specifications cannot answer are refused before or after the model runs, and you can see which check refused them.</p>
+
+      <form id="askForm" class="askbox" autocomplete="off">
+        <label class="sr" for="q">Your question</label>
+        <textarea id="q" name="q" rows="2" maxlength="2000" placeholder="When is timer T310 started and stopped?" required></textarea>
+        <div class="askbar">
+          <div class="opts">
+            <label class="switch"><input type="checkbox" id="verify" checked><span></span>Verify each claim</label>
+            <label class="topk">Passages
+              <select id="topk"><option>4</option><option selected>6</option><option>8</option><option>10</option></select>
+            </label>
+          </div>
+          <button class="go" id="goBtn" type="submit"><span>Ask</span><kbd>↵</kbd></button>
+        </div>
+      </form>
+      <div class="samples" id="samples" aria-label="Sample questions"></div>
+    </section>
+
+    <ol class="rail" id="rail" aria-label="Pipeline progress">
+      <li data-step="plan"><b>Understand</b><small>spec and clause ids</small><i></i></li>
+      <li data-step="retrieved"><b>Retrieve</b><small>dense + BM25, reranked</small><i></i></li>
+      <li data-step="gate"><b>Gate</b><small>relevance threshold</small><i></i></li>
+      <li data-step="generated"><b>Generate</b><small>cited, schema bound</small><i></i></li>
+      <li data-step="verified"><b>Verify</b><small>claim by claim</small><i></i></li>
+    </ol>
+
+    <section class="results" id="results" hidden>
+      <article class="answer" id="answerCard" aria-live="polite">
+        <header class="answer-head">
+          <span class="verdict" id="verdict">Working</span>
+          <div class="meter" id="meter" hidden><div><span id="meterFill"></span></div><output id="meterVal"></output></div>
+        </header>
+        <div class="answer-body" id="answerBody"></div>
+        <div class="claims" id="claims"></div>
+        <footer class="answer-foot" id="answerFoot"></footer>
+      </article>
+
+      <aside class="evidence" aria-label="Retrieved passages">
+        <h2>Evidence <span id="evCount"></span></h2>
+        <p class="ev-note" id="evNote"></p>
+        <ol id="passages"></ol>
+      </aside>
+    </section>
+
+    <section class="how" id="how">
+      <div>
+        <h2>Four controls, in order</h2>
+        <p>Each one can stop an answer. The pipeline view above lights up the one that did.</p>
+      </div>
+      <ol>
+        <li><b>Version pinning</b><span>Every passage comes from one Release, written to a manifest at download time.</span></li>
+        <li><b>Relevance gate</b><span>If the best reranked passage is below the calibrated threshold, nothing is generated.</span></li>
+        <li><b>Citation validity</b><span>The model can only cite passage numbers; citation text is rendered from metadata.</span></li>
+        <li><b>Groundedness</b><span>Each claim is checked against its cited passage; unsupported claims are removed.</span></li>
+      </ol>
+    </section>
+  </main>
+
+  <footer class="bottom">
+    <span>SpecRAG · hybrid retrieval, reranking and verification over Rel-18 specifications</span>
+    <a href="https://github.com/Nickfuse21/SpecRAG-i">Source</a>
+  </footer>
+
+  <template id="passageTpl">
+    <li class="passage">
+      <button class="p-head" type="button" aria-expanded="false">
+        <span class="p-n"></span>
+        <span class="p-main"><span class="p-cite"></span><span class="p-title"></span></span>
+        <span class="p-score"><span class="bar"><span class="fill"></span><span class="tick"></span></span><output></output></span>
+      </button>
+      <div class="p-body"><p class="p-crumb"></p><pre></pre></div>
+    </li>
+  </template>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

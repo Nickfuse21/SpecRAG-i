@@ -101,7 +101,7 @@ def show(label: str, question: str, retriever, generator, verifier) -> None:
         print(f"\n  {time.time() - t0:.1f}s")
         return
 
-    print(f"\n  ANSWER:\n")
+    print("\n  ANSWER:\n")
     for line in ans.text.split("\n"):
         print(f"    {line}")
 

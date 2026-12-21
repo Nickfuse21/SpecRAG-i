@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install (no model stack; tests use fakes and demo mode)
+        run: uv pip install --system -r pyproject.toml --extra dev --extra mcp
+      - name: Lint
+        run: ruff check src tests eval
+      - name: Test
+        run: python -m pytest

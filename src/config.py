@@ -1,12 +1,18 @@
 """
 Central configuration. EVERY tunable number in the system lives here.
 
-Why one file: on Day 3 you will tune thresholds against the eval set and run
-ablations. If constants are scattered across ten modules, ablations become
-error-prone guesswork. One file = one place to change = reproducible runs.
+Why one file: thresholds are tuned against the eval set and ablations are run
+by switching stages off. If constants are scattered across ten modules,
+ablations become error-prone guesswork. One file = one place to change =
+reproducible runs.
+
+Deployment knobs (device, host, port, CORS, demo mode) can be overridden with
+`SPECRAG_*` environment variables so the same code runs on a GPU workstation,
+a CPU container and in CI without edits.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -63,9 +69,8 @@ SPECS: list[tuple[str, str]] = [
     ("21.905", "Vocabulary for 3GPP Specifications"),
 ]
 
-# If Day 1 runs long, cut to these six and move on. A small corpus with a
-# complete pipeline and real eval numbers beats a large corpus with half a
-# system — see the notes, page 73.
+# A smaller corpus for quick end-to-end runs. A small corpus with a complete
+# pipeline and real eval numbers beats a large corpus with half a system.
 SPECS_MINIMAL = ["38.300", "38.331", "23.501", "23.502", "24.501", "21.905"]
 
 FTP_BASE = "https://www.3gpp.org/ftp/Specs/archive"
@@ -126,7 +131,28 @@ RERANK_BATCH = 8
 # so it sits directly in the user's response time.
 RERANK_FP16 = True
 
-DEVICE: Literal["cuda", "cpu"] = "cuda"   # set to "cpu" if no GPU available
+def _detect_device() -> Literal["cuda", "cpu"]:
+    """
+    `SPECRAG_DEVICE=cuda|cpu` wins. Otherwise use CUDA when torch can see a
+    GPU, and fall back to CPU instead of crashing.
+
+    This used to be hard-coded to "cuda", which made every model constructor
+    raise on a machine without an NVIDIA GPU (laptops, CI, CPU containers),
+    even for a two-question smoke test where CPU speed is perfectly fine.
+    The fp16 flags below are already guarded on device == "cuda", so the CPU
+    path runs in fp32 automatically.
+    """
+    forced = os.getenv("SPECRAG_DEVICE", "").strip().lower()
+    if forced in ("cuda", "cpu"):
+        return forced  # type: ignore[return-value]
+    try:
+        import torch
+    except ImportError:
+        return "cpu"
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+DEVICE: Literal["cuda", "cpu"] = _detect_device()
 
 
 # --------------------------------------------------------------------------
@@ -213,8 +239,19 @@ REFUSAL_MESSAGE = (
 # --------------------------------------------------------------------------
 # Serving
 # --------------------------------------------------------------------------
-API_HOST = "127.0.0.1"
-API_PORT = 8000
+API_HOST = os.getenv("SPECRAG_HOST", "127.0.0.1")
+API_PORT = int(os.getenv("SPECRAG_PORT", "8000"))
+
+# Browser origins allowed to call the API from another host (comma separated).
+# The bundled web UI is served from the API itself and needs none of this.
+CORS_ORIGINS = [o.strip() for o in os.getenv("SPECRAG_CORS_ORIGINS", "").split(",")
+                if o.strip()]
+
+# Demo mode serves a few recorded questions from fixtures instead of loading
+# the models and the index. It exists so the web UI can be tried, screenshotted
+# and tested end to end on a machine with no GPU, no index and no API key.
+# Every demo response is labelled as such; it never answers a real query.
+DEMO_MODE = os.getenv("SPECRAG_DEMO", "").strip().lower() in ("1", "true", "yes")
 CHROMA_COLLECTION = "tgpp_chunks"
 
 

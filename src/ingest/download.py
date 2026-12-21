@@ -107,7 +107,7 @@ def list_versions(spec: str, session: requests.Session) -> list[SpecFile]:
     pattern = re.compile(rf"({re.escape(flat)}-([0-9a-zA-Z]{{3}}))\.zip", re.I)
 
     out: dict[str, SpecFile] = {}
-    for stem, code in pattern.findall(r.text):
+    for _stem, code in pattern.findall(r.text):
         code = code.lower()
         try:
             decode_version(code)

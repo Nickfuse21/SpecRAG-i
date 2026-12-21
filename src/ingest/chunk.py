@@ -635,7 +635,7 @@ def print_sample(chunks: list[dict], n: int) -> None:
         return
     step = max(1, len(chunks) // n)
     print("\n" + "=" * 78)
-    print(f"SAMPLE — eyeball these. Every one should be self-contained and citable.")
+    print("SAMPLE — eyeball these. Every one should be self-contained and citable.")
     print("=" * 78)
     for c in chunks[::step][:n]:
         print(f"\n--- {c['chunk_id']}  ({c['token_count']} tok, "

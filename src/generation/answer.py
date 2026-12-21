@@ -59,6 +59,8 @@ from src.config import (  # noqa: E402
     secrets,
 )
 
+NORMATIVE_FORCES = ("shall", "shall not", "should", "may", "none")
+
 SYSTEM_PROMPT = """\
 You answer questions about 3GPP telecommunications specifications.
 
@@ -162,6 +164,7 @@ class Answer:
     refusal_reason: str = ""
     hits: list[dict] = field(default_factory=list)
     invalid_citations: list[int] = field(default_factory=list)
+    uncited_claims: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -181,6 +184,7 @@ class Answer:
                 for i, h in enumerate(self.hits, 1)
             ],
             "invalid_citations": self.invalid_citations,
+            "uncited_claims": self.uncited_claims,
         }
 
 
@@ -259,19 +263,32 @@ class Generator:
         claims: list[Claim] = []
         invalid: list[int] = []
 
+        uncited: list[Claim] = []
         for raw in data.get("claims") or []:
-            nums = [p for p in (raw.get("passages") or []) if isinstance(p, int)]
-            good = [p for p in nums if 1 <= p <= n]
+            if not isinstance(raw, dict):
+                continue
+            # bool is a subclass of int: `True` must not be read as passage 1.
+            nums = [p for p in (raw.get("passages") or [])
+                    if isinstance(p, int) and not isinstance(p, bool)]
+            good = sorted(set(p for p in nums if 1 <= p <= n))
             invalid.extend(p for p in nums if not (1 <= p <= n))
-            claims.append(Claim(
+            normative = str(raw.get("normative", "none")).strip().lower()
+            claim = Claim(
                 text=str(raw.get("text", "")).strip(),
                 passages=good,
-                normative=str(raw.get("normative", "none")),
+                normative=normative if normative in NORMATIVE_FORCES else "none",
                 citations=[hits[p - 1]["citation"] for p in good],
-            ))
+            )
+            if not claim.text:
+                continue
+            # Check (b). An uncited claim used to stay in the answer as long as
+            # at least one OTHER claim cited something, and with verification
+            # switched off (`verify=false` on the API) it reached the user
+            # looking exactly like a supported one. It is dropped here instead,
+            # and counted, so the decision does not depend on a later stage.
+            (claims if good else uncited).append(claim)
 
         answerable = bool(data.get("answerable"))
-        uncited = [c for c in claims if not c.passages]
 
         ans = Answer(
             answerable=answerable,
@@ -280,15 +297,19 @@ class Generator:
             missing=str(data.get("missing", "")).strip(),
             hits=hits,
             invalid_citations=sorted(set(invalid)),
+            uncited_claims=len(uncited),
         )
 
         if not answerable:
             ans.refused = True
             ans.refusal_reason = "model reported the passages do not contain the answer"
             ans.text = REFUSAL_MESSAGE
-        elif claims and len(uncited) == len(claims):
+        elif not claims:
+            # Either every claim was uncited, or the model said "answerable"
+            # and then made no checkable claim at all. Neither can be served.
             ans.refused = True
-            ans.refusal_reason = "no claim cited any passage"
+            ans.refusal_reason = ("no claim cited any passage" if uncited
+                                  else "answer contained no checkable claims")
             ans.text = REFUSAL_MESSAGE
 
         return ans

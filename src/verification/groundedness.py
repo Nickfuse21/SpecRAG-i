@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -163,11 +164,33 @@ class LLMJudge:
             # claim gets dropped or refused, never quietly passed through.
             return 0.0, False
 
-        try:
-            s = float((resp.text or "").strip().split()[0])
-        except (ValueError, IndexError):
-            s = 0.0     # unreadable judge output is treated as "not supported"
-        return max(0.0, min(1.0, s)), s == 0.0
+        s = parse_judge_score(resp.text)
+        if s is None:
+            # Unreadable output is "not supported" (score 0), but it is NOT a
+            # contradiction. It used to be: `s == 0.0` flagged it, and one
+            # contradicted claim refuses the whole answer, so a judge reply like
+            # "Score: 0.9" vetoed every other well-grounded claim.
+            return 0.0, False
+        return s, s == 0.0
+
+
+_NUMBER = re.compile(r"(?<![\d.])(1(?:\.0+)?|0(?:\.\d+)?|\.\d+)(?!\d)(?!\.\d)")
+
+
+def parse_judge_score(text: str | None) -> float | None:
+    """
+    Pull the judge's score out of its reply, or None if there is none.
+
+    The prompt asks for a bare number, and usually gets one, but models wrap
+    it ("**0.9**", "Score: 1.0", "0.5.") often enough that `split()[0]` is not
+    a parser. Takes the first number in [0, 1]; anything else is unreadable.
+    """
+    if not text:
+        return None
+    m = _NUMBER.search(text.strip())
+    if not m:
+        return None
+    return max(0.0, min(1.0, float(m.group(1))))
 
 
 class Verifier:
@@ -271,6 +294,16 @@ class Verifier:
                        verdicts, kept, dropped)
 
 
+def _cited_sentence(claim) -> str:
+    """'The UE shall stop T310.' + [2] -> 'The UE shall stop T310 [2].'"""
+    text = claim.text.rstrip()
+    marks = "".join(f"[{p}]" for p in claim.passages)
+    if not marks:
+        return text
+    end = text[-1] if text and text[-1] in ".;:" else ""
+    return f"{text[:-1] if end else text} {marks}{end or '.'}"
+
+
 def apply(answer, verdict: Verdict):
     """Rewrite the answer in line with the verdict. Mutates and returns it."""
     if verdict.label == "refused":
@@ -284,6 +317,12 @@ def apply(answer, verdict: Verdict):
         answer.claims = []
     elif verdict.label == "partial":
         answer.claims = [answer.claims[i] for i in verdict.kept]
+        # The prose has to shrink with the claims. It used to keep the model's
+        # full draft, so the sentence verification had just removed was still
+        # served in the answer text, under a "partial" badge that said it was
+        # gone. The served text is rebuilt from the claims that survived, each
+        # with its passage numbers, so nothing unverified reaches the reader.
+        answer.text = " ".join(_cited_sentence(c) for c in answer.claims)
     return answer
 
 

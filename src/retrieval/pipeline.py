@@ -184,6 +184,10 @@ class Retriever:
         out.sort(key=lambda h: h.get("part", 1))
         return out
 
+    def lookup(self, spec: str, clause: str) -> list[dict]:
+        """Fetch a clause by its id, every part in order. No ranking, no gate."""
+        return self._pinpoint(QueryPlan(text="", specs=[spec], clauses=[clause]))
+
     # ----------------------------------------------------------------
     def retrieve(self, question: str, explain: bool = False,
                  top_k: int | None = None) -> Result:
@@ -206,13 +210,24 @@ class Retriever:
         for h in self.store.get(missing):
             by_id[h["chunk_id"]] = h
 
+        # When the user named specs, the dense search is filtered to them, but
+        # BM25 has no metadata filter and used to let other specs back in
+        # through the fusion step: "38.331 ... T310" could hand the LLM a
+        # 38.133 passage that only shares the timer name. Apply the same
+        # filter to every fused candidate, whichever retriever found it.
+        allowed = set(plan.specs)
+
         candidates = []
-        for cid, s in sorted(fused.items(), key=lambda kv: -kv[1])[:FUSED_TOP_K]:
+        for cid, s in sorted(fused.items(), key=lambda kv: -kv[1]):
             h = by_id.get(cid)
             if h is None:
                 continue
+            if allowed and h.get("spec") not in allowed:
+                continue
             h["rrf_score"] = s
             candidates.append(h)
+            if len(candidates) == FUSED_TOP_K:
+                break
 
         pinned = self._pinpoint(plan)
         if pinned:

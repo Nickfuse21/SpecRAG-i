@@ -12,6 +12,99 @@ Ask a question about NR RRC procedures, 5G security, or NAS signaling and get an
   <img alt="status" src="https://img.shields.io/badge/corpus-9%2C577%20chunks%20%C2%B7%20Rel--18-2f9e44">
 </p>
 
+<p align="center">
+  <img src="assets/ui-partial.jpg" alt="SpecRAG web app: the pipeline rail, a partial answer with one unsupported claim removed, and the retrieved passages with reranker scores" width="100%">
+</p>
+
+**Who it is for.** Protocol, RAN and core-network engineers, test and
+conformance teams, and anyone writing 5G stack code who needs *the clause*,
+not a plausible paraphrase. Telecom standards run to tens of thousands of
+pages, they are revised every few months, and a wrong answer about a timer or
+an information element becomes a field bug. General chat assistants answer
+from memory and blend releases; SpecRAG answers from the pinned text, shows
+its sources, and refuses when the text is not there.
+
+## What's new in 2.0
+
+| | |
+|---|---|
+| **Web app** | A new front end served by the API itself: ask a question and watch each stage (understand, retrieve, gate, generate, verify) finish live over Server-Sent Events. Citations in the answer are linked to the passages, every claim shows its groundedness score, removed claims are struck through with the reason, and refusals name the control that refused. Light and dark themes, keyboard-first, works on a phone. |
+| **API for integrations** | `POST /ask/stream` (per-stage events), `POST /search` (cited passages and the gate decision with no LLM call, fast and free), `GET /clause` (full text of a clause by id), request ids, CORS, health. OpenAPI docs at `/docs`. |
+| **MCP server** | `python -m src.mcp_server` exposes `search_specs`, `get_clause` and `ask_specs` to any MCP-capable editor or agent, so code assistants quote the standard instead of guessing. |
+| **Runs anywhere** | Device is auto-detected (CPU fallback instead of a crash), settings via `SPECRAG_*` env vars, a Dockerfile, and **demo mode** (`SPECRAG_DEMO=1`) that serves recorded sample questions with no GPU, index or key. |
+| **Answer safety fixes** | See [Fixed in 2.0](#fixed-in-20). |
+| **Tests and CI** | 58 tests covering retrieval fusion and the gate, citation validation, the verification policy, retries, ingestion helpers, the API, the stream and the MCP tools. Lint and tests run on every push (Python 3.11 and 3.12). |
+
+### Fixed in 2.0
+
+- **A partial answer still served the claim it had removed.** Verification
+  dropped the unsupported claim from the claim list but left it in the answer
+  prose, under a "Partial" badge that said it was gone. The served text is now
+  rebuilt from the surviving claims, each with its passage numbers.
+- **Uncited claims could reach the user.** Citation validation only refused
+  when *every* claim was uncited; with verification off, an uncited claim was
+  served next to cited ones. Uncited claims are now dropped and counted, and an
+  "answerable" reply with no checkable claim is refused.
+- **Naming a spec did not keep other specs out.** "In TS 38.331, ..." filtered
+  the dense search, but BM25 hits from other specs re-entered through fusion.
+  The spec filter now applies to every candidate.
+- **An unreadable judge reply vetoed the whole answer.** The LLM judge parsed
+  its score with `split()[0]`, so a reply like `Score: 0.9` became 0 *and* was
+  flagged as a contradiction, which refuses everything. Scores are now parsed
+  robustly, and unreadable output counts as "not supported", not "contradicted".
+- **`True` was read as passage 1**, and unknown normative labels were passed
+  through; both are now validated.
+- **CPU-only machines crashed** on model load because the device was hard-coded
+  to CUDA.
+
+## Use it
+
+```bash
+# Full stack (index built per SETUP.md, GEMINI_API_KEY in .env)
+uvicorn src.api.main:app --port 8000          # open http://localhost:8000
+
+# No GPU, no index, no key: the same UI on recorded sample questions
+SPECRAG_DEMO=1 uvicorn src.api.main:app --port 8000
+```
+
+```bash
+# Retrieval only: cited passages + gate decision, no LLM call
+curl -s localhost:8000/search -H 'content-type: application/json' \
+  -d '{"question": "When does the UE start T310?", "top_k": 4}'
+
+# One clause, every part, by id
+curl -s 'localhost:8000/clause?spec=38.331&id=5.3.10.1'
+
+# Full pipeline, one Server-Sent Event per stage
+curl -N localhost:8000/ask/stream -H 'content-type: application/json' \
+  -d '{"question": "When is timer T310 started and stopped?"}'
+```
+
+| Endpoint | What it returns |
+|---|---|
+| `POST /ask` | Final answer: text, claims with citations, per-claim checks, verdict, groundedness, sources, timings, and the stage that refused (if any) |
+| `POST /ask/stream` | The same, as events: `plan`, `retrieved`, `gate`, `generated`, `verified`, `done` |
+| `POST /search` | Ranked passages with citations and reranker scores, and whether the gate would pass |
+| `GET /clause?spec=&id=` | Full text of one clause, all parts, with its citation |
+| `GET /health` | Status, indexed chunk count, release, demo flag |
+
+**In your editor or agent (MCP):**
+
+```json
+{"mcpServers": {"specrag": {"command": "python", "args": ["-m", "src.mcp_server"],
+  "cwd": "/path/to/SpecRAG-i", "env": {"SPECRAG_URL": "http://localhost:8000"}}}}
+```
+
+**Docker:** `docker build -t specrag . && docker run -p 8000:8000 -v "$PWD/data:/app/data" --env-file .env specrag`
+(add `--build-arg WITH_MODELS=0` and `-e SPECRAG_DEMO=1` for the demo image).
+
+<details>
+<summary><b>More screens</b>: dark theme, and a refusal at the relevance gate</summary>
+<br>
+<img src="assets/ui-dark.jpg" alt="Grounded answer in the dark theme" width="100%">
+<img src="assets/ui-gate.jpg" alt="An off-topic question refused at the relevance gate before any model call" width="100%">
+</details>
+
 ---
 
 ## Why this exists
@@ -64,8 +157,10 @@ and BM25.
 | Retrieval (RRF fusion + rerank) | `src/retrieval/` | ✅ Done |
 | Generation (Gemini) | `src/generation/answer.py` | ✅ Done |
 | Verification (NLI + LLM judge) | `src/verification/` | ✅ Done |
-| API (FastAPI) | `src/api/main.py` | ✅ Done |
-| UI (Streamlit) | `src/ui/app.py` | ✅ Done |
+| API (FastAPI, SSE stream, search, clause lookup) | `src/api/main.py` | ✅ Done |
+| Web app (streaming pipeline view) | `web/` | ✅ Done |
+| MCP server | `src/mcp_server.py` | ✅ Done |
+| UI (Streamlit, legacy) | `src/ui/app.py` | ✅ Done |
 | Gate calibration | `eval/calibrate.py` | ✅ Done — threshold fitted |
 | Ablation study | `eval/run_eval.py` | ✅ Done — retrieval + answer arms |
 
@@ -254,11 +349,11 @@ noise, and a difference between two arms smaller than that is not a finding.
 
 ## Quick start
 
-GPU (CUDA) required — embedding this corpus on CPU is impractically slow.
+A CUDA GPU is needed to *build* the index (embedding this corpus on CPU is
+impractically slow). Serving works on CPU, and demo mode needs nothing.
 
 ```powershell
-cd rag3gpp
-python -m venv venv; .env\Scripts\Activate.ps1
+python -m venv venv; .\venv\Scripts\Activate.ps1
 pip install torch --index-url https://download.pytorch.org/whl/cu126
 pip install -r requirements.txt
 copy .env.example .env        # then paste your Gemini key
@@ -277,9 +372,12 @@ tunable in one file, with the reasoning for each value beside it.
 ## Project layout
 
 ```
-rag3gpp/
+SpecRAG-i/
 ├── src/
 │   ├── config.py          # every tunable constant — thresholds, model names, paths
+│   ├── service.py         # one orchestration path for the API, stream and UI
+│   ├── demo_backend.py    # recorded sample questions for demo mode
+│   ├── mcp_server.py      # MCP tools: search_specs, get_clause, ask_specs
 │   ├── ingest/
 │   │   ├── download.py    # version-pinned fetch from 3gpp.org
 │   │   ├── convert.py     # .doc -> .docx via LibreOffice headless
@@ -291,13 +389,17 @@ rag3gpp/
 │   ├── verification/       # NLI + LLM-judge grounding checks
 │   ├── llm_retry.py        # backoff for transient Gemini failures
 │   ├── api/                # FastAPI service
-│   └── ui/                 # Streamlit front end
+│   └── ui/                 # Streamlit front end (legacy)
+├── web/                    # web app: index.html, app.css, app.js (no build step)
+├── tests/                  # pytest suite, no GPU or API key needed
 ├── eval/                   # gold set, gate calibration, ablation harness
 ├── data/                    # raw/docx/parsed/chunks/index — gitignored except manifest
+├── Dockerfile
+├── pyproject.toml
 ├── SETUP.md
 └── requirements.txt
 ```
 
 ## Tech stack
 
-Python 3.11 · PyTorch (CUDA) · sentence-transformers (`BAAI/bge-m3`) · `bge-reranker-v2-m3` · ChromaDB · rank-bm25 · Gemini 3.5 Flash · cross-encoder NLI · FastAPI · Streamlit
+Python 3.11 · PyTorch (CUDA) · sentence-transformers (`BAAI/bge-m3`) · `bge-reranker-v2-m3` · ChromaDB · rank-bm25 · Gemini 3.5 Flash · cross-encoder NLI · FastAPI + Server-Sent Events · vanilla JS web app · MCP · pytest + GitHub Actions · Docker
