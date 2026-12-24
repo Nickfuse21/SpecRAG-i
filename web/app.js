@@ -83,13 +83,14 @@ function setVerdict(label, cls) {
   verdictEl.className = `verdict ${cls || ""}`;
 }
 
-function citeButton(n) {
+// `spans` are the lines of passage n behind one claim, highlighted on click.
+function citeButton(n, spans) {
   const b = el("button", "cite", String(n));
   b.type = "button";
   b.title = `Show passage ${n}`;
   b.addEventListener("mouseenter", () => highlight(n, true));
   b.addEventListener("mouseleave", () => highlight(n, false));
-  b.addEventListener("click", () => openPassage(n));
+  b.addEventListener("click", () => openPassage(n, spans));
   return b;
 }
 
@@ -132,6 +133,35 @@ function renderRefusal(stage, answer, reason, missing) {
   if (answer) body.append(el("p", "muted", answer));
 }
 
+// The source's own words for a claim: click to see them in the passage, or copy
+// them with the citation, ready for a change request or a bug report.
+function quoteBlock({ passage, citation, spans }) {
+  const box = el("div", "quote");
+  const text = el("button", "q-text");
+  text.type = "button";
+  text.title = `Show these lines in passage ${passage}`;
+  spans.forEach((s, i) => {
+    if (i && spans[i - 1].end + 1 < s.start) text.append(el("span", "gap", "…"));
+    text.append(el("span", null, s.text));
+  });
+  text.addEventListener("click", () => openPassage(passage, spans));
+  const copy = el("button", "q-copy", "Copy");
+  copy.type = "button";
+  copy.title = "Copy the quote with its citation";
+  copy.addEventListener("click", async () => {
+    const quote = spans.map((s, i) => (i && spans[i - 1].end + 1 < s.start ? "[...]\n" : "") + s.text).join("\n");
+    try {
+      await navigator.clipboard.writeText(`${quote}\n(${citation})`);
+      copy.textContent = "Copied";
+    } catch {
+      copy.textContent = "Not allowed";
+    }
+    setTimeout(() => { copy.textContent = "Copy"; }, 1600);
+  });
+  box.append(text, copy);
+  return box;
+}
+
 function renderClaims(checks, drafted) {
   claimsEl.replaceChildren();
   const list = checks.length ? checks : drafted.map((c) => ({ ...c, score: null, kept: true }));
@@ -143,8 +173,10 @@ function renderClaims(checks, drafted) {
     row.append(el("p", null, c.text));
     const tags = el("div", "tags");
     if (c.normative && c.normative !== "none") tags.append(el("span", `tag ${c.normative.startsWith("shall") ? "shall" : ""}`, c.normative));
-    (c.passages || []).forEach((n) => tags.append(citeButton(n)));
+    const spansOf = (n) => c.evidence?.find((e) => e.passage === n)?.spans;
+    (c.passages || []).forEach((n) => tags.append(citeButton(n, spansOf(n))));
     row.append(tags);
+    if (c.kept) (c.evidence || []).forEach((e) => row.append(quoteBlock(e)));
     if (c.score != null) {
       const s = el("div", "score");
       const mini = el("div", "mini");
@@ -176,7 +208,9 @@ function renderPassages(sources) {
     title.textContent = s.clause_title;
     if (s.pinpoint) title.append(el("span", "pin", "named clause"));
     li.querySelector(".p-crumb").textContent = s.breadcrumb;
-    li.querySelector("pre").textContent = s.text;
+    const pre = li.querySelector("pre");
+    pre.textContent = s.text;
+    pre.dataset.raw = s.text;
     const score = s.rerank_score;
     li.querySelector(".p-score output").textContent = score == null ? "n/a" : score.toFixed(3);
     li.querySelector(".tick").style.left = `${threshold * 100}%`;
@@ -195,11 +229,27 @@ function highlight(n, on) {
   passagesEl.querySelector(`[data-n="${n}"]`)?.classList.toggle("hl", on);
   document.querySelectorAll(".cite").forEach((c) => c.classList.toggle("on", on && c.textContent === String(n)));
 }
-function openPassage(n) {
+// Marks spans in a passage. Offsets count code points, as the server does, so
+// the text is split the same way rather than indexed as UTF-16.
+function markSpans(pre, spans) {
+  const chars = Array.from(pre.dataset.raw);
+  pre.replaceChildren();
+  let at = 0;
+  for (const { start, end } of spans || []) {
+    pre.append(chars.slice(at, start).join(""), el("mark", null, chars.slice(start, end).join("")));
+    at = end;
+  }
+  pre.append(chars.slice(at).join(""));
+  return pre.querySelector("mark");
+}
+
+function openPassage(n, spans) {
   const li = passagesEl.querySelector(`[data-n="${n}"]`);
   if (!li) return;
   li.classList.add("open", "hl");
-  li.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  li.querySelector(".p-head").setAttribute("aria-expanded", "true");
+  const mark = markSpans(li.querySelector("pre"), spans);
+  (mark || li).scrollIntoView({ behavior: "smooth", block: mark ? "center" : "nearest" });
   setTimeout(() => li.classList.remove("hl"), 1600);
 }
 

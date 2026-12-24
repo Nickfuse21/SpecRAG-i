@@ -13,7 +13,7 @@ Ask a question about NR RRC procedures, 5G security, or NAS signaling and get an
 </p>
 
 <p align="center">
-  <img src="assets/ui-partial.jpg" alt="SpecRAG web app: the pipeline rail, a partial answer with one unsupported claim removed, and the retrieved passages with reranker scores" width="100%">
+  <img src="assets/ui-partial.jpg" alt="SpecRAG web app: the pipeline rail, a partial answer with one unsupported claim removed, the source lines quoted under each claim, and the same lines highlighted in the retrieved passage" width="100%">
 </p>
 
 **Who it is for.** Protocol, RAN and core-network engineers, test and
@@ -24,6 +24,32 @@ an information element becomes a field bug. General chat assistants answer
 from memory and blend releases; SpecRAG answers from the pinned text, shows
 its sources, and refuses when the text is not there.
 
+## See the words behind each claim
+
+A citation such as "clause 5.3.10.3" still leaves you a page to read before you
+can trust the answer. Under each claim, SpecRAG quotes the lines of the cited
+clause that it rests on. Click the quote to see those lines highlighted in the
+passage, or copy it together with its citation for a change request or a bug
+report.
+
+```
+Upon T310 expiry in the PCell, the UE shall consider radio link failure to be detected for the MCG.
+
+  1> upon T310 expiry in PCell; or
+  [...]
+  2> consider radio link failure to be detected for the MCG, i.e. RLF;
+  (TS 38.331 v18.10.0, clause 5.3.10.3)
+```
+
+The quote is always verbatim text from the index, never written by the model. It
+is found by word overlap ([`src/evidence.py`](src/evidence.py)), with no extra
+model call, and shows *where* to look. Whether the passage supports the claim is
+still the verifier's decision. Claims that were removed get no quote, and neither
+does a claim worded too differently from its source to point at a line.
+
+The same data is in the API (`evidence` on every claim, as offsets into the
+passage text) and in the MCP tool `ask_specs` (`quotes`).
+
 ## What's new in 2.0
 
 | | |
@@ -33,7 +59,7 @@ its sources, and refuses when the text is not there.
 | **MCP server** | `python -m src.mcp_server` exposes `search_specs`, `get_clause` and `ask_specs` to any MCP-capable editor or agent, so code assistants quote the standard instead of guessing. |
 | **Runs anywhere** | Device is auto-detected (CPU fallback instead of a crash), settings via `SPECRAG_*` env vars, a Dockerfile, and **demo mode** (`SPECRAG_DEMO=1`) that serves recorded sample questions with no GPU, index or key. |
 | **Answer safety fixes** | See [Fixed in 2.0](#fixed-in-20). |
-| **Tests and CI** | 58 tests covering retrieval fusion and the gate, citation validation, the verification policy, retries, ingestion helpers, the API, the stream and the MCP tools. Lint and tests run on every push (Python 3.11 and 3.12). |
+| **Tests and CI** | Tests covering retrieval fusion and the gate, citation validation, the verification policy, retries, ingestion helpers, the API, the stream and the MCP tools. Lint and tests run on every push (Python 3.11 and 3.12). |
 
 ### Fixed in 2.0
 
@@ -82,9 +108,9 @@ curl -N localhost:8000/ask/stream -H 'content-type: application/json' \
 
 | Endpoint | What it returns |
 |---|---|
-| `POST /ask` | Final answer: text, claims with citations, per-claim checks, verdict, groundedness, sources, timings, and the stage that refused (if any) |
+| `POST /ask` | Final answer: text, claims with citations and the supporting lines, per-claim checks, verdict, groundedness, sources, timings, and the stage that refused (if any) |
 | `POST /ask/stream` | The same, as events: `plan`, `retrieved`, `gate`, `generated`, `verified`, `done` |
-| `POST /search` | Ranked passages with citations and reranker scores, and whether the gate would pass |
+| `POST /search` | Ranked passages in full, with citations and reranker scores, and whether the gate would pass |
 | `GET /clause?spec=&id=` | Full text of one clause, all parts, with its citation |
 | `GET /health` | Status, indexed chunk count, release, demo flag |
 
@@ -375,6 +401,7 @@ tunable in one file, with the reasoning for each value beside it.
 SpecRAG-i/
 ├── src/
 │   ├── config.py          # every tunable constant — thresholds, model names, paths
+│   ├── evidence.py        # which lines of a passage a claim rests on
 │   ├── service.py         # one orchestration path for the API, stream and UI
 │   ├── demo_backend.py    # recorded sample questions for demo mode
 │   ├── mcp_server.py      # MCP tools: search_specs, get_clause, ask_specs

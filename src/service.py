@@ -28,11 +28,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Iterator
 
+from src import evidence
 from src.config import REFUSAL_MESSAGE, RERANK_SCORE_THRESHOLD
 
 Event = tuple[str, dict[str, Any]]
-
-PASSAGE_PREVIEW_CHARS = 1500
 
 
 @dataclass
@@ -55,7 +54,7 @@ def _sources(hits: list[dict]) -> list[dict]:
             "clause_id": h.get("clause_id", ""),
             "breadcrumb": h.get("breadcrumb", ""),
             "clause_title": h.get("clause_title", ""),
-            "text": (h.get("text") or "")[:PASSAGE_PREVIEW_CHARS],
+            "text": h.get("text") or "",
             "rerank_score": h.get("rerank_score"),
             "pinpoint": h.get("source") == "pinpoint",
         }
@@ -66,7 +65,8 @@ def _sources(hits: list[dict]) -> list[dict]:
 def _claims(ans) -> list[dict]:
     return [
         {"text": c.text, "passages": c.passages, "citations": c.citations,
-         "normative": c.normative}
+         "normative": c.normative,
+         "evidence": evidence.for_claim(c.text, c.passages, ans.hits)}
         for c in ans.claims
     ]
 
@@ -141,7 +141,11 @@ def run(stack: Stack, question: str, top_k: int | None = None,
              "contradicted": cv.contradicted, "kept": i in kept,
              "normative": drafted[i].normative if i < len(drafted) else "none",
              "passages": drafted[i].passages if i < len(drafted) else [],
-             "detail": cv.detail}
+             "detail": cv.detail,
+             # A removed claim has no support to point at, and quoting the text
+             # nearest to it would suggest that it does.
+             "evidence": evidence.for_claim(drafted[i].text, drafted[i].passages, ans.hits)
+             if i in kept and i < len(drafted) else []}
             for i, cv in enumerate(verdict.claims)
         ]
         ans = apply(ans, verdict)
@@ -195,13 +199,10 @@ def search(stack: Stack, question: str, top_k: int | None = None) -> dict[str, A
 def clause(stack: Stack, spec: str, clause_id: str) -> dict[str, Any]:
     """The full text of one clause, all parts, straight from the index."""
     hits = stack.retriever.lookup(spec, clause_id)
-    parts = _sources(hits)
-    for p, h in zip(parts, hits):
-        p["text"] = h.get("text", "")          # whole clause, not the preview
     return {"spec": spec, "clause_id": clause_id, "found": bool(hits),
             "citation": hits[0].get("citation", "") if hits else "",
             "clause_title": hits[0].get("clause_title", "") if hits else "",
-            "parts": parts, "demo": stack.demo}
+            "parts": _sources(hits), "demo": stack.demo}
 
 
 def load_stack(judge: str = "nli") -> Stack:

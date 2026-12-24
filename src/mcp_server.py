@@ -88,6 +88,11 @@ def get_clause(spec: str, clause_id: str) -> dict:
 def ask_specs(question: str, verify: bool = True) -> dict:
     """Answer a question from the specifications, citing clause and version.
 
+    Each claim comes with `quotes`: the lines of the cited clause closest to it,
+    verbatim. Quote those when wording matters. A claim without quotes is
+    worded too differently from its source to point at a line; read the clause
+    with get_clause before relying on it.
+
     Each claim is checked against its cited passage when `verify` is true; a
     refusal names the control that stopped the answer (gate, generation or
     verification). Slower than search_specs because it calls the model.
@@ -100,7 +105,11 @@ def ask_specs(question: str, verify: bool = True) -> dict:
         "refusal_reason": out["refusal_reason"], "stopped_at": out["stage"],
         "verdict": out["verdict"], "groundedness": out["groundedness"],
         "claims": [{"text": c["text"], "citations": c["citations"],
-                    "normative": c["normative"]} for c in out["claims"]],
+                    "normative": c["normative"],
+                    "quotes": [{"citation": e["citation"],
+                                "text": [s["text"] for s in e["spans"]]}
+                               for e in c.get("evidence", [])]}
+                   for c in out["claims"]],
         "sources": [{"n": s["n"], "citation": s["citation"]} for s in out["sources"]],
     }
 

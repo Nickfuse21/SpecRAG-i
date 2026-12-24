@@ -210,6 +210,19 @@ textarea::placeholder { color: var(--ink-3); }
 .claim.dropped .mini span { background: var(--stop); }
 .claim .why { grid-column: 1 / -1; font-size: 12.5px; color: var(--stop); }
 
+.quote { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 12px; margin-top: 4px; }
+.q-text {
+  flex: 1; min-width: 0; text-align: left; cursor: pointer; padding: 8px 12px;
+  border: 0; border-radius: 8px; background: var(--paper);
+  font: 12.5px/1.55 var(--mono); color: var(--ink-2); overflow-wrap: anywhere;
+}
+.q-text:hover { background: color-mix(in srgb, var(--mark) 60%, transparent); color: var(--ink); }
+.q-text span { display: block; }
+.q-text .gap { color: var(--ink-3); }
+.q-copy { border: 0; background: none; padding: 8px 0; cursor: pointer; font-size: 12.5px; color: var(--ink-3); min-width: 74px; text-align: right; }
+.q-copy:hover { color: var(--ink); }
+.q-text:focus-visible, .q-copy:focus-visible, .cite:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 .answer-foot { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 18px; font: 12.5px var(--mono); color: var(--ink-3); }
 .answer-foot:empty { display: none; }
 
@@ -241,6 +254,7 @@ textarea::placeholder { color: var(--ink-3); }
 .passage.open .p-body { display: block; }
 .p-crumb { font-size: 12px; color: var(--ink-3); margin: 0 0 8px; }
 .p-body pre { margin: 0; white-space: pre-wrap; font: 13px/1.6 var(--mono); color: var(--ink-2); }
+.p-body mark { background: var(--mark); color: var(--ink); border-radius: 3px; box-shadow: 0 0 0 2px var(--mark); }
 .pin { font: 600 10px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); margin-left: 6px; }
 
 /* ---------- how ---------- */
