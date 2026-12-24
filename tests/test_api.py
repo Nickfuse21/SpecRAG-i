@@ -99,3 +99,21 @@ def test_clause_lookup(client):
     assert body["found"] and body["clause_title"] == "Recovery of physical layer problems"
     assert client.get("/clause", params={"spec": "38.331", "id": "9.9.9"}).status_code == 404
     assert client.get("/clause", params={"spec": "bad", "id": "1"}).status_code == 422
+
+
+def test_claims_carry_verbatim_evidence_and_removed_ones_none(client):
+    body = client.post("/ask", json={"question": "What happens when T310 expires?"}).json()
+    text = {s["n"]: s["text"] for s in body["sources"]}
+    for check in body["claim_checks"]:
+        assert bool(check["evidence"]) == check["kept"]
+        for e in check["evidence"]:
+            assert e["passage"] in check["passages"]
+            for span in e["spans"]:
+                assert text[e["passage"]][span["start"]:span["end"]] == span["text"]
+    assert all(c["evidence"] for c in body["claims"])
+
+
+def test_passages_are_returned_whole():
+    from src import service
+    long = "x" * 5000 + " the last condition"
+    assert service._sources([{"text": long}])[0]["text"] == long

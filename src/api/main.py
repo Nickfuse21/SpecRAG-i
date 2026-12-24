@@ -125,6 +125,7 @@ class ClaimCheck(BaseModel):
     normative: str = "none"
     passages: list[int] = []
     detail: dict = {}
+    evidence: list[dict] = []
 
 
 class AskResponse(BaseModel):

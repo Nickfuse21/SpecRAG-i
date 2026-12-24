@@ -111,6 +111,8 @@ P_VOCAB = {
 
 @dataclass
 class Scenario:
+    # Best reranker score first, as the retriever returns them: the passage
+    # numbers in `model_output` count from this order.
     hits: list[dict]
     model_output: dict | None = None          # what the LLM "returned"
     claim_scores: list[float] = field(default_factory=list)
@@ -147,25 +149,25 @@ SCENARIOS: dict[str, Scenario] = {
         claim_scores=[0.991, 0.987, 0.962],
     ),
     "t310_expiry": Scenario(
-        hits=[P_RLF, P_DETECT, P_REEST, P_RECOVER],
+        hits=[P_DETECT, P_RECOVER, P_RLF, P_REEST],
         model_output={
             "answerable": True,
             "answer": (
                 "When T310 expires in the PCell, the UE considers radio link "
-                "failure to be detected for the MCG [1]. Detecting MCG radio link "
+                "failure to be detected for the MCG [3]. Detecting MCG radio link "
                 "failure is one of the conditions on which the UE initiates RRC "
-                "connection re-establishment, when t316 is not configured [3]. "
+                "connection re-establishment, when t316 is not configured [4]. "
                 "The UE then releases the connection and enters RRC_IDLE."
             ),
             "claims": [
                 {"text": "Upon T310 expiry in the PCell, the UE shall consider radio "
                          "link failure to be detected for the MCG.",
-                 "passages": [1], "normative": "shall"},
+                 "passages": [3], "normative": "shall"},
                 {"text": "If t316 is not configured, detecting MCG radio link failure "
                          "triggers RRC connection re-establishment.",
-                 "passages": [3], "normative": "none"},
+                 "passages": [4], "normative": "none"},
                 {"text": "The UE then releases the RRC connection and enters RRC_IDLE.",
-                 "passages": [3], "normative": "none"},
+                 "passages": [4], "normative": "none"},
             ],
             "missing": "",
         },
