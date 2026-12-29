@@ -25,6 +25,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from src.clauses import ClauseMap
 from src.config import RERANK_SCORE_THRESHOLD
 from src.retrieval.pipeline import Result, parse_query
 
@@ -220,6 +221,7 @@ ALL_PASSAGES = [P_DETECT, P_RECOVER, P_RLF, P_REEST, P_RESUME]
 
 class DemoRetriever:
     store = _Store()
+    clauses = ClauseMap(ALL_PASSAGES)
 
     def lookup(self, spec: str, clause: str) -> list[dict]:
         return [dict(h, source="pinpoint") for h in ALL_PASSAGES

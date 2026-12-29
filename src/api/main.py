@@ -28,7 +28,8 @@ Endpoints
     POST /ask              run the pipeline, return the final answer
     POST /ask/stream       same pipeline, one Server-Sent Event per stage
     POST /search           retrieval + gate only: cited passages, no LLM call
-    GET  /clause           one clause by spec and clause id, full text
+    GET  /clause           one clause by spec and clause id: full text, the
+                           clauses it refers to and the ones that refer to it
 
 The stream exists because a verified answer takes a few seconds and most of
 that is spent in stages the user cannot see. Emitting each stage as it
@@ -209,7 +210,9 @@ async def search(req: SearchRequest) -> dict:
 
 @app.get("/clause")
 async def clause(spec: str = Query(..., pattern=r"^\d{2}\.\d{3}$", examples=["38.331"]),
-                 id: str = Query(..., pattern=r"^[0-9A-Za-z.\-]{1,40}$",
+                 id: str = Query(..., min_length=1, max_length=200,
+                                 description="A clause number, or the name of an "
+                                             "un-numbered clause such as RRCSetup",
                                  examples=["5.3.10.1"])) -> dict:
     stack = _stack()
     out = await run_in_threadpool(service.clause, stack, spec, id)

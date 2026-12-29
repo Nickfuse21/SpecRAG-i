@@ -35,7 +35,7 @@ class FakeCol:
 
     def get(self, where=None, include=None, limit=None):
         clause = where.get("clause_id") or where["$and"][0]["clause_id"]
-        rows = [r for r in self.rows if r["clause_id"] == clause]
+        rows = [r for r in self.rows if r["clause_id"] == clause][:limit]
         return {"ids": [r["chunk_id"] for r in rows],
                 "documents": [r["text"] for r in rows],
                 "metadatas": [{k: v for k, v in r.items() if k not in ("chunk_id", "text")}
@@ -51,6 +51,9 @@ class FakeStore:
     def search(self, vec, k, where=None):
         self.where = where
         return [dict(h) for h in self.dense]
+
+    def all(self):
+        return [dict(r) for r in self.col.rows]
 
     def get(self, ids):
         return [dict(self.extra[i]) for i in ids if i in self.extra]
@@ -120,3 +123,19 @@ def test_pinpoint_clause_stays_first_and_skips_gate():
 def test_top_k_is_respected():
     r = make([hit(str(i)) for i in range(10)], scores={str(i): 0.95 for i in range(10)})
     assert len(r.retrieve("When does T310 start?", top_k=3).hits) == 3
+
+
+def test_clause_folded_into_its_parent_is_found_by_its_own_number():
+    parent = hit("p", clause="5.3.5") | {"merged_clause_ids": "5.3.5.1"}
+    r = make([hit("cites")], scores={"cites": 0.6, "p": 0.2}, pin_rows=[parent])
+    r.store.all = lambda: [parent | {"merged_clause_ids": ["5.3.5.1"]}]
+    for question in ("What does clause 5.3.5.1 say?", "TS 38.331 clause 5.3.5.1"):
+        res = r.retrieve(question)
+        assert not res.refused and res.hits[0]["chunk_id"] == "p"
+    assert r.lookup("38.331", "5.3.5.9") == []
+
+
+def test_lookup_returns_every_part_of_a_long_clause():
+    rows = [hit(f"p::{n}", clause="4.2.2.2.2", part=n) for n in range(30, 0, -1)]
+    r = make([], pin_rows=rows)
+    assert [h["part"] for h in r.lookup("38.331", "4.2.2.2.2")] == list(range(1, 31))

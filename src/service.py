@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Any, Iterator
 
 from src import evidence
+from src.clauses import ClauseMap
 from src.config import REFUSAL_MESSAGE, RERANK_SCORE_THRESHOLD
 
 Event = tuple[str, dict[str, Any]]
@@ -43,8 +44,12 @@ class Stack:
     chunks: int = 0
     demo: bool = False
 
+    @property
+    def clauses(self) -> ClauseMap | None:
+        return getattr(self.retriever, "clauses", None)
 
-def _sources(hits: list[dict]) -> list[dict]:
+
+def _sources(hits: list[dict], clauses: ClauseMap | None = None) -> list[dict]:
     return [
         {
             "n": i,
@@ -57,6 +62,9 @@ def _sources(hits: list[dict]) -> list[dict]:
             "text": h.get("text") or "",
             "rerank_score": h.get("rerank_score"),
             "pinpoint": h.get("source") == "pinpoint",
+            # Clause numbers in the text that lead to another indexed clause.
+            "links": clauses.links(h.get("text") or "", h.get("spec", ""), h.get("clause_id", ""))
+            if clauses else [],
         }
         for i, h in enumerate(hits, 1)
     ]
@@ -95,7 +103,7 @@ def run(stack: Stack, question: str, top_k: int | None = None,
     yield "plan", {"specs": plan.specs if plan else [],
                    "clauses": plan.clauses if plan else []}
 
-    response["sources"] = _sources(res.hits)
+    response["sources"] = _sources(res.hits, stack.clauses)
     yield "retrieved", {"sources": response["sources"], "top_score": res.top_score,
                         "threshold": RERANK_SCORE_THRESHOLD,
                         "ms": timings["retrieve"]}
@@ -190,19 +198,32 @@ def search(stack: Stack, question: str, top_k: int | None = None) -> dict[str, A
         "threshold": RERANK_SCORE_THRESHOLD,
         "specs": res.plan.specs if res.plan else [],
         "clauses": res.plan.clauses if res.plan else [],
-        "passages": _sources(res.hits),
+        "passages": _sources(res.hits, stack.clauses),
         "ms": round((time.perf_counter() - t) * 1000),
         "demo": stack.demo,
     }
 
 
 def clause(stack: Stack, spec: str, clause_id: str) -> dict[str, Any]:
-    """The full text of one clause, all parts, straight from the index."""
-    hits = stack.retriever.lookup(spec, clause_id)
-    return {"spec": spec, "clause_id": clause_id, "found": bool(hits),
-            "citation": hits[0].get("citation", "") if hits else "",
-            "clause_title": hits[0].get("clause_title", "") if hits else "",
-            "parts": _sources(hits), "demo": stack.demo}
+    """
+    The full text of one clause, all parts, straight from the index, with the
+    clauses inside it and the clauses that refer to it.
+
+    `clause_id` in the result is the clause the text belongs to. It differs from
+    the one asked for (`asked`) when that one is too short to be indexed alone
+    and is part of its parent. A clause that is only a heading has no parts.
+    """
+    clauses = stack.clauses
+    home = clauses.home(spec, clause_id) or clause_id
+    hits = stack.retriever.lookup(spec, home)
+    head = clauses.heading(spec, home) or {}
+    return {"spec": spec, "asked": clause_id, "clause_id": home,
+            "found": bool(hits or head),
+            "citation": head.get("citation", ""),
+            "clause_title": head.get("clause_title", ""),
+            "parts": _sources(hits, clauses),
+            "sections": clauses.sections(spec, home),
+            "used_by": clauses.used_by(spec, home), "demo": stack.demo}
 
 
 def load_stack(judge: str = "nli") -> Stack:
@@ -212,5 +233,6 @@ def load_stack(judge: str = "nli") -> Stack:
     from src.verification.groundedness import Verifier
 
     retriever = Retriever()
+    _ = retriever.clauses      # read the references now, not on the first request
     return Stack(retriever, Generator(), Verifier(judge=judge),
                  chunks=retriever.store.count())

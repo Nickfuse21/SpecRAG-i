@@ -55,9 +55,11 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from src.clauses import ClauseMap  # noqa: E402
 from src.config import (  # noqa: E402
     BM25_TOP_K,
     DENSE_TOP_K,
@@ -73,6 +75,9 @@ from src.index.vector_store import VectorStore  # noqa: E402
 _SPEC_RE = re.compile(r"\b(?:TS\s*|TR\s*)?(\d{2}\.\d{3})\b", re.I)
 # "clause 5.3.5.3", "section 6.2.2", "§5.3.5"
 _CLAUSE_RE = re.compile(r"(?:clause|section|§)\s*([0-9]+(?:\.[0-9A-Za-z]+)*)", re.I)
+
+# Parts of a named clause offered to the reranker. Reading a clause has no limit.
+MAX_PINNED = 20
 
 
 @dataclass
@@ -150,6 +155,11 @@ class Retriever:
             from src.retrieval.rerank import Reranker
             self.reranker = Reranker()
 
+    @cached_property
+    def clauses(self) -> ClauseMap:
+        """Every clause and the references between them. Built on first use."""
+        return ClauseMap(self.store.all())
+
     # ----------------------------------------------------------------
     def _where(self, plan: QueryPlan) -> dict | None:
         """Restrict the dense search when the user named specific specs."""
@@ -159,7 +169,7 @@ class Retriever:
             return {"spec": plan.specs[0]}
         return {"$or": [{"spec": s} for s in plan.specs]}
 
-    def _pinpoint(self, plan: QueryPlan) -> list[dict]:
+    def _pinpoint(self, plan: QueryPlan, limit: int | None = MAX_PINNED) -> list[dict]:
         """
         Exact-location lookup. If the user asked for clause 5.3.5.3, the
         chunks whose clause_id IS 5.3.5.3 are not candidates to be ranked —
@@ -167,26 +177,37 @@ class Retriever:
         """
         out: list[dict] = []
         for clause in plan.clauses:
-            where: dict = {"clause_id": clause}
-            if plan.specs:
-                where = {"$and": [where, self._where(plan)]}
-            try:
-                res = self.store.col.get(
-                    where=where, include=["documents", "metadatas"], limit=20
-                )
-            except Exception:
-                continue
-            from src.index.vector_store import from_metadata
-            for cid, doc, md in zip(res["ids"], res["documents"], res["metadatas"]):
-                h = from_metadata(md)
-                h.update({"chunk_id": cid, "text": doc, "source": "pinpoint"})
-                out.append(h)
+            found = self._by_clause_id(clause, plan, limit)
+            if not found:
+                # Too short for a chunk of its own: its text is in its parent.
+                for spec in plan.specs or self.clauses.specs_with(clause):
+                    home = self.clauses.home(spec, clause)
+                    if home and home != clause:
+                        found += self._by_clause_id(home, QueryPlan(text="", specs=[spec]), limit)
+            seen = {h["chunk_id"] for h in out}
+            out += [h for h in found if h["chunk_id"] not in seen]
         out.sort(key=lambda h: h.get("part", 1))
         return out
 
+    def _by_clause_id(self, clause: str, plan: QueryPlan, limit: int | None) -> list[dict]:
+        """The chunks whose clause_id is exactly `clause`, in the plan's specs if any."""
+        from src.index.vector_store import from_metadata
+
+        where: dict = {"clause_id": clause}
+        if plan.specs:
+            where = {"$and": [where, self._where(plan)]}
+        try:
+            res = self.store.col.get(
+                where=where, include=["documents", "metadatas"], limit=limit
+            )
+        except Exception:
+            return []
+        return [{**from_metadata(md), "chunk_id": cid, "text": doc, "source": "pinpoint"}
+                for cid, doc, md in zip(res["ids"], res["documents"], res["metadatas"])]
+
     def lookup(self, spec: str, clause: str) -> list[dict]:
         """Fetch a clause by its id, every part in order. No ranking, no gate."""
-        return self._pinpoint(QueryPlan(text="", specs=[spec], clauses=[clause]))
+        return self._pinpoint(QueryPlan(text="", specs=[spec], clauses=[clause]), limit=None)
 
     # ----------------------------------------------------------------
     def retrieve(self, question: str, explain: bool = False,

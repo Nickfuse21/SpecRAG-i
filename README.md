@@ -50,6 +50,27 @@ does a claim worded too differently from its source to point at a line.
 The same data is in the API (`evidence` on every claim, as offsets into the
 passage text) and in the MCP tool `ask_specs` (`quotes`).
 
+## Follow a requirement from clause to clause
+
+"Perform the actions as specified in 5.3.11" is half a requirement. Clause
+numbers in every passage are links: click one to read that clause next to the
+answer, go on from there, and step back with the browser's back button. The
+address (`/?clause=38.331/5.3.10.3`) can be shared.
+
+Each clause also lists the clauses that refer *to* it, in its own document and in
+the others, which is where to look when a change request touches it.
+
+References are read from the text by [`src/clauses.py`](src/clauses.py), without a
+model: `clause 5.3.10.3`, `clauses 5.1 and 5.2 of TS 38.321 [3]`,
+`TS 38.214 [19], clause 5.2.1.2`, `[6, TS 38.214]`, and the bare
+`as specified in 5.3.11` of TS 38.331. A number becomes a link only if that clause
+is in the index; references to other documents (RFCs, IEEE, specs outside the
+corpus) stay plain text. On a public copy of the 15 specs this gives 13,301 links,
+and all of a random sample of 60 led to the clause the sentence names.
+
+The same data is in the API (`links` on every passage, `sections` and `used_by` on
+`GET /clause`) and in the MCP tool `get_clause` (`refers_to`, `used_by`).
+
 ## What's new in 2.0
 
 | | |
@@ -62,6 +83,11 @@ passage text) and in the MCP tool `ask_specs` (`quotes`).
 | **Tests and CI** | Tests covering retrieval fusion and the gate, citation validation, the verification policy, retries, ingestion helpers, the API, the stream and the MCP tools. Lint and tests run on every push (Python 3.11 and 3.12). |
 
 ### Fixed since 2.0
+
+- **Some clauses could not be opened, or only in part.** `GET /clause`, `get_clause`
+  and questions that name a clause found nothing for a clause that is only a
+  heading or that was folded into its parent, and returned at most 20 parts of a
+  long one (TS 23.502 clause 4.2.2.2.2 has more).
 
 - **Short clauses were filed under a clause they are not part of.** A clause too
   short to retrieve alone is folded into its parent. When the parent was only a
@@ -125,7 +151,7 @@ curl -N localhost:8000/ask/stream -H 'content-type: application/json' \
 | `POST /ask` | Final answer: text, claims with citations and the supporting lines, per-claim checks, verdict, groundedness, sources, timings, and the stage that refused (if any) |
 | `POST /ask/stream` | The same, as events: `plan`, `retrieved`, `gate`, `generated`, `verified`, `done` |
 | `POST /search` | Ranked passages in full, with citations and reranker scores, and whether the gate would pass |
-| `GET /clause?spec=&id=` | Full text of one clause, all parts, with its citation |
+| `GET /clause?spec=&id=` | Full text of one clause, all parts, with its citation, the clauses it refers to and the ones that refer to it |
 | `GET /health` | Status, indexed chunk count, release, demo flag |
 
 **In your editor or agent (MCP):**
@@ -425,6 +451,7 @@ SpecRAG-i/
 │   │   └── parse_docx.py  # docx -> clause-tree JSONL
 │   │   └── chunk.py       # clause tree -> chunks, conditions preserved
 │   ├── index/              # bge-m3 embedder, ChromaDB store, BM25, build
+│   ├── clauses.py          # which clauses exist and how they refer to each other
 │   ├── retrieval/          # RRF fusion + cross-encoder rerank + gate
 │   ├── generation/         # Gemini answer synthesis, citation validation
 │   ├── verification/       # NLI + LLM-judge grounding checks
