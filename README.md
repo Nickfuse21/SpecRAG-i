@@ -61,6 +61,20 @@ passage text) and in the MCP tool `ask_specs` (`quotes`).
 | **Answer safety fixes** | See [Fixed in 2.0](#fixed-in-20). |
 | **Tests and CI** | Tests covering retrieval fusion and the gate, citation validation, the verification policy, retries, ingestion helpers, the API, the stream and the MCP tools. Lint and tests run on every push (Python 3.11 and 3.12). |
 
+### Fixed since 2.0
+
+- **Short clauses were filed under a clause they are not part of.** A clause too
+  short to retrieve alone is folded into its parent. When the parent was only a
+  heading, it went to whichever earlier clause had a higher heading level: TS
+  38.322 clause 5.1.3 could be indexed, and cited, as clause 4.4. Folding now
+  follows the document outline, and a short clause whose parents have no text
+  keeps its own number. On a public copy of the 15 specs, with token counts
+  estimated from length, 590 of 617 folded clauses were in the wrong place; now
+  none are. **An index built before this fix has to
+  be rebuilt**: run `python -m src.ingest.chunk` and the indexing steps in
+  [SETUP.md](SETUP.md) again. The figures under Results were measured on the
+  earlier index.
+
 ### Fixed in 2.0
 
 - **A partial answer still served the claim it had removed.** Verification

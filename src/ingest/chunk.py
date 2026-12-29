@@ -31,7 +31,8 @@ RULE 4 — Clause < CHUNK_MIN_TOKENS merges UP into its nearest ancestor.
     chunk labelled "5.3.5" that contains 5.3.5.1's text is still a TRUE
     citation, just a less specific one. Merging a parent's text down into a
     child (or across to a sibling) would produce a citation that is more
-    specific than the truth — i.e. a fabricated one.
+    specific than the truth — i.e. a fabricated one. If no ancestor has text
+    of its own, the clause stays a small chunk under its own number.
 
 RULE 5 — Tables and ASN.1 blocks are atomic. Never split.
     Half a table is worse than no table: the column headers end up in one
@@ -470,12 +471,29 @@ class Group:
         return sum(u.tokens for u in self.units)
 
 
+def is_inside(c: dict, other: dict) -> bool:
+    """
+    Is clause `c` inside clause `other` in the document's own outline?
+
+    Read from the breadcrumb, which the parser writes from every heading. The
+    heading level cannot answer this: the parser leaves out headings that have
+    no text of their own, so the clause before "5.1.3" that sits one level
+    higher may be "4.4", with "5" and "5.1" both missing in between.
+    """
+    path = f"{other['clause_id']} {other['clause_title']}"
+    if other["breadcrumb"]:
+        path = f"{other['breadcrumb']} > {path}"
+    return c["breadcrumb"] == path or c["breadcrumb"].startswith(path + " > ")
+
+
 def build_groups(clauses: list[dict], stats: dict) -> list[Group]:
     """
     Walk clauses in document order, merging under-sized ones into the nearest
-    ancestor. The ancestor stack mirrors the one in the parser: pop until the
-    top has a strictly smaller level, and whatever is left on top is the
-    parent.
+    ancestor that has text of its own. The stack holds the ancestors of the
+    current clause: pop until the clause is inside the top one, and whatever is
+    left on top is the nearest. A short clause with no such ancestor stays a
+    chunk of its own, because the only other place for it is a clause it does
+    not belong to.
     """
     groups: list[Group] = []
     stack: list[Group] = []
@@ -485,7 +503,7 @@ def build_groups(clauses: list[dict], stats: dict) -> list[Group]:
         if not units:
             continue
 
-        while stack and stack[-1].clause["level"] >= c["level"]:
+        while stack and not is_inside(c, stack[-1].clause):
             stack.pop()
 
         tokens = sum(u.tokens for u in units)
