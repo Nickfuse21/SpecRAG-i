@@ -21,7 +21,8 @@ Client configuration (any MCP client):
 Tools
 -----
     search_specs   ranked passages + gate decision; no LLM call, fast and free
-    get_clause     full text of one clause, every part, by spec and clause id
+    get_clause     full text of one clause, every part, by spec and clause id,
+                   with the clauses it refers to and the ones that refer to it
     ask_specs      the full pipeline: a cited, verified answer or a refusal
 """
 from __future__ import annotations
@@ -33,6 +34,8 @@ from mcp.server.mcpserver import MCPServer
 
 BASE_URL = os.getenv("SPECRAG_URL", "http://127.0.0.1:8000").rstrip("/")
 TIMEOUT = float(os.getenv("SPECRAG_TIMEOUT", "120"))
+# A clause such as "General Registration" is referred to by dozens of others.
+MAX_USED_BY = 40
 
 mcp = MCPServer(
     "specrag",
@@ -80,8 +83,30 @@ def search_specs(question: str, top_k: int = 6) -> dict:
 
 @mcp.tool()
 def get_clause(spec: str, clause_id: str) -> dict:
-    """Return the full text of one clause, e.g. spec="38.331", clause_id="5.3.10.1"."""
-    return _call("GET", "/clause", params={"spec": spec, "id": clause_id})
+    """Return the full text of one clause, e.g. spec="38.331", clause_id="5.3.10.1".
+
+    `refers_to` lists the clauses this text points at ("as specified in 5.3.11").
+    A requirement often continues there, so follow the ones that matter with
+    another call. `used_by` lists clauses that point at this one, which is what a
+    change here may affect; `used_by_total` is the full count. `clause_id` differs
+    from `asked` when the clause asked for is short and indexed as part of its
+    parent. A clause with `sections` and no `text` is only a heading.
+    """
+    out = _call("GET", "/clause", params={"spec": spec, "id": clause_id})
+    if "error" in out:
+        return out
+
+    def entry(c: dict) -> dict:
+        return {"spec": c["spec"], "clause_id": c["clause_id"], "title": c["clause_title"]}
+
+    refers_to = {(link["spec"], link["clause_id"]): entry(link)
+                 for part in out["parts"] for link in part["links"]}
+    return {"asked": out["asked"], "clause_id": out["clause_id"], "title": out["clause_title"],
+            "citation": out["citation"], "text": [p["text"] for p in out["parts"]],
+            "sections": [entry(c) for c in out["sections"]],
+            "refers_to": list(refers_to.values()),
+            "used_by": [entry(c) for c in out["used_by"][:MAX_USED_BY]],
+            "used_by_total": len(out["used_by"])}
 
 
 @mcp.tool()

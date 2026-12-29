@@ -88,6 +88,15 @@
     <a href="https://github.com/Nickfuse21/SpecRAG-i">Source</a>
   </footer>
 
+  <dialog class="reader" id="reader" aria-labelledby="readerCite">
+    <header>
+      <button class="ghost" id="readerBack" type="button" hidden>Back</button>
+      <div><h2 id="readerCite"></h2><p id="readerTitle"></p></div>
+      <button class="ghost" id="readerClose" type="button">Close</button>
+    </header>
+    <div class="r-body" id="readerBody"></div>
+  </dialog>
+
   <template id="passageTpl">
     <li class="passage">
       <button class="p-head" type="button" aria-expanded="false">

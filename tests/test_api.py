@@ -101,6 +101,30 @@ def test_clause_lookup(client):
     assert client.get("/clause", params={"spec": "bad", "id": "1"}).status_code == 422
 
 
+def test_clause_references_in_both_directions(client):
+    reest = client.get("/clause", params={"spec": "38.331", "id": "5.3.7.2"}).json()
+    part = reest["parts"][0]
+    link, = part["links"]
+    assert part["text"][link["start"]:link["end"]] == "5.3.10.3" == link["clause_id"]
+    rlf = client.get("/clause", params={"spec": "38.331", "id": "5.3.10.3"}).json()
+    assert [c["clause_id"] for c in rlf["used_by"]] == ["5.3.7.2"]
+
+
+def test_heading_only_clause_lists_what_is_inside(client):
+    body = client.get("/clause", params={"spec": "38.331", "id": "5.3.10"}).json()
+    assert body["found"] and body["parts"] == []
+    assert body["clause_title"] == "Radio link failure related actions"
+    assert body["citation"] == "TS 38.331 v18.10.0, clause 5.3.10"
+    assert [c["clause_id"] for c in body["sections"]] == ["5.3.10.1", "5.3.10.2", "5.3.10.3"]
+
+
+def test_answers_and_search_carry_links(client):
+    for path in ("/ask", "/search"):
+        body = client.post(path, json={"question": "When is timer T310 started and stopped?"}).json()
+        passages = body.get("sources") or body.get("passages")
+        assert [p["clause_id"] for p in passages if p["links"]] == ["5.3.7.2"]
+
+
 def test_claims_carry_verbatim_evidence_and_removed_ones_none(client):
     body = client.post("/ask", json={"question": "What happens when T310 expires?"}).json()
     text = {s["n"]: s["text"] for s in body["sources"]}

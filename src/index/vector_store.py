@@ -126,6 +126,12 @@ class VectorStore:
             hits.append(hit)
         return hits
 
+    def all(self) -> list[dict]:
+        """Every chunk with its metadata, no vectors. Read once, at startup."""
+        res = self.col.get(include=["documents", "metadatas"])
+        return [{**from_metadata(md), "chunk_id": cid, "text": doc}
+                for cid, doc, md in zip(res["ids"], res["documents"], res["metadatas"])]
+
     def get(self, chunk_ids: list[str]) -> list[dict]:
         """Fetch by id — used for small-to-big expansion and citation checks."""
         # Chroma raises on an empty id list rather than returning nothing.

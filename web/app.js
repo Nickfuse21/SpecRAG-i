@@ -209,8 +209,7 @@ function renderPassages(sources) {
     if (s.pinpoint) title.append(el("span", "pin", "named clause"));
     li.querySelector(".p-crumb").textContent = s.breadcrumb;
     const pre = li.querySelector("pre");
-    pre.textContent = s.text;
-    pre.dataset.raw = s.text;
+    renderText(pre, s);
     const score = s.rerank_score;
     li.querySelector(".p-score output").textContent = score == null ? "n/a" : score.toFixed(3);
     li.querySelector(".tick").style.left = `${threshold * 100}%`;
@@ -229,26 +228,128 @@ function highlight(n, on) {
   passagesEl.querySelector(`[data-n="${n}"]`)?.classList.toggle("hl", on);
   document.querySelectorAll(".cite").forEach((c) => c.classList.toggle("on", on && c.textContent === String(n)));
 }
-// Marks spans in a passage. Offsets count code points, as the server does, so
-// the text is split the same way rather than indexed as UTF-16.
-function markSpans(pre, spans) {
-  const chars = Array.from(pre.dataset.raw);
+// Writes a passage into `pre`: clause numbers it refers to become links, and
+// `spans` are marked. Offsets count code points, as the server does, so the
+// text is split the same way rather than indexed as UTF-16.
+const passageOf = new WeakMap();
+function renderText(pre, passage, spans) {
+  passageOf.set(pre, passage);
+  const chars = Array.from(passage.text);
+  const write = (into, from, to) => {
+    let at = from;
+    for (const link of passage.links || []) {
+      if (link.start < at || link.end > to) continue;
+      into.append(chars.slice(at, link.start).join(""), clauseLink(link, chars.slice(link.start, link.end).join("")));
+      at = link.end;
+    }
+    into.append(chars.slice(at, to).join(""));
+  };
   pre.replaceChildren();
   let at = 0;
   for (const { start, end } of spans || []) {
-    pre.append(chars.slice(at, start).join(""), el("mark", null, chars.slice(start, end).join("")));
+    write(pre, at, start);
+    const mark = el("mark");
+    write(mark, start, end);
+    pre.append(mark);
     at = end;
   }
-  pre.append(chars.slice(at).join(""));
+  write(pre, at, chars.length);
   return pre.querySelector("mark");
 }
+
+// ---------- clause reader ----------
+// Opens any clause the text refers to, in place. Each step is a history entry,
+// so the browser's back button walks back through the clauses, and the address
+// (?clause=38.331/5.3.10.3) can be shared.
+const reader = $("#reader");
+const readerBody = $("#readerBody");
+let wanted = "";
+
+function clauseLink(target, text) {
+  const b = el("button", "xref", text);
+  b.type = "button";
+  b.title = `TS ${target.spec}, clause ${target.clause_id}: ${target.clause_title}`;
+  b.addEventListener("click", () => goToClause(target.spec, target.clause_id));
+  return b;
+}
+
+function goToClause(spec, id) {
+  const url = new URL(location.href);
+  url.searchParams.set("clause", `${spec}/${id}`);
+  history.pushState({ steps: (history.state?.steps || 0) + 1 }, "", url);
+  showClause();
+}
+
+function clauseList(title, items, spec) {
+  const box = el("details", "r-list");
+  box.open = items.length <= 12;
+  box.append(el("summary", null, `${title} · ${items.length}`));
+  const ul = el("ul");
+  for (const c of items) {
+    const li = el("li");
+    li.append(clauseLink(c, c.spec === spec ? c.clause_id : `TS ${c.spec}, ${c.clause_id}`), el("span", null, c.clause_title));
+    ul.append(li);
+  }
+  box.append(ul);
+  return box;
+}
+
+// Shows the clause named in the address, or closes the reader if there is none.
+async function showClause() {
+  const [spec, ...rest] = (new URLSearchParams(location.search).get("clause") || "").split("/");
+  const id = rest.join("/");                 // un-numbered clauses may have a slash in the name
+  wanted = id ? `${spec}/${id}` : "";
+  if (!wanted) { if (reader.open) reader.close(); return; }
+  const asked = wanted;
+  if (!reader.open) reader.showModal();
+  $("#readerBack").hidden = (history.state?.steps || 0) < 2;
+  $("#readerCite").textContent = `TS ${spec}, clause ${id}`;
+  $("#readerTitle").textContent = "";
+  readerBody.replaceChildren(el("div", "skeleton"), el("div", "skeleton"));
+  let c;
+  try {
+    const res = await fetch(`/clause?${new URLSearchParams({ spec, id })}`);
+    c = await res.json();
+    if (!res.ok) throw new Error(typeof c.detail === "string" ? c.detail : "That is not a clause number.");
+  } catch (err) {
+    if (asked === wanted) readerBody.replaceChildren(el("p", "muted", err.message));
+    return;
+  }
+  if (asked !== wanted) return;              // another clause was opened meanwhile
+  $("#readerCite").textContent = c.citation;
+  $("#readerTitle").textContent = c.clause_title;
+  readerBody.replaceChildren();
+  if (c.asked !== c.clause_id) readerBody.append(el("p", "r-note", `Clause ${c.asked} is short and is kept as part of clause ${c.clause_id}.`));
+  if (!c.parts.length) readerBody.append(el("p", "r-note", "This clause is a heading. Its text is in the clauses below."));
+  for (const part of c.parts) {
+    const pre = el("pre");
+    renderText(pre, part);
+    readerBody.append(pre);
+  }
+  if (c.sections.length) readerBody.append(clauseList("Inside this clause", c.sections, c.spec));
+  if (c.used_by.length) readerBody.append(clauseList("Referred to by", c.used_by, c.spec));
+  readerBody.scrollTop = 0;
+}
+
+function closeReader() {
+  const url = new URL(location.href);
+  url.searchParams.delete("clause");
+  history.pushState({ steps: 0 }, "", url);
+  showClause();
+}
+$("#readerClose").addEventListener("click", closeReader);
+$("#readerBack").addEventListener("click", () => history.back());
+reader.addEventListener("cancel", (e) => { e.preventDefault(); closeReader(); });
+reader.addEventListener("click", (e) => { if (e.target === reader) closeReader(); });
+addEventListener("popstate", showClause);
 
 function openPassage(n, spans) {
   const li = passagesEl.querySelector(`[data-n="${n}"]`);
   if (!li) return;
   li.classList.add("open", "hl");
   li.querySelector(".p-head").setAttribute("aria-expanded", "true");
-  const mark = markSpans(li.querySelector("pre"), spans);
+  const pre = li.querySelector("pre");
+  const mark = renderText(pre, passageOf.get(pre), spans);
   (mark || li).scrollIntoView({ behavior: "smooth", block: mark ? "center" : "nearest" });
   setTimeout(() => li.classList.remove("hl"), 1600);
 }
@@ -394,3 +495,4 @@ async function ask() {
 // Deep links: /?q=...
 const initial = new URLSearchParams(location.search).get("q");
 if (initial) { q.value = initial; ask(); }
+showClause();
